@@ -16,6 +16,7 @@ import signal
 import ctypes
 import subprocess
 import argparse
+from scripts.idle_timeout import get_idle_timeout_seconds
 
 # X11 XScreenSaver Structure
 class XScreenSaverInfo(ctypes.Structure):
@@ -179,8 +180,8 @@ def main():
     parser.add_argument(
         "--timeout",
         type=int,
-        default=int(os.environ.get("IDLE_TIMEOUT_SECONDS", 180)),
-        help="Boşta kalma süresi (saniye). Varsayılan: 180 sn (3 dk)"
+        default=None,
+        help="Boşta kalma süresi (saniye). Varsayılan: uygulama ayarındaki süre"
     )
     parser.add_argument(
         "--dim-brightness",
@@ -189,6 +190,9 @@ def main():
         help="Ekran koruyucu açıkken mat parlaklık seviyesi (0.1 - 1.0). Varsayılan: 0.65"
     )
     args = parser.parse_args()
+    timeout_seconds = (
+        args.timeout if args.timeout is not None else get_idle_timeout_seconds()
+    )
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
     binary_path = os.path.join(
@@ -202,7 +206,7 @@ def main():
     monitors = get_active_monitors()
     print(f"[+] The Frame Daemon Başlatıldı.")
     print(f"[*] İzlenen Monitörler: {', '.join(monitors)}")
-    print(f"[*] Boşta Kalma Süresi: {args.timeout} saniye ({args.timeout // 60} dakika)")
+    print(f"[*] Boşta Kalma Süresi: {timeout_seconds} saniye ({timeout_seconds // 60} dakika)")
     print(f"[*] Mat Tablo Parlaklığı: {args.dim_brightness}")
 
     def cleanup(signum=None, frame=None):
@@ -220,6 +224,8 @@ def main():
 
     try:
         while True:
+            if args.timeout is None:
+                timeout_seconds = get_idle_timeout_seconds()
             is_cinnamon_active = is_cinnamon_screensaver_active()
 
             if is_cinnamon_active:
@@ -237,7 +243,7 @@ def main():
                 continue
 
             now = time.time()
-            if now - last_unlock_time < args.timeout:
+            if now - last_unlock_time < timeout_seconds:
                 time.sleep(3)
                 continue
 
@@ -248,14 +254,14 @@ def main():
                 time.sleep(3)
                 continue
 
-            # Medya/video bittikten sonra da tam args.timeout süresi kadar beklenmesini sağla
-            if now - last_busy_time < args.timeout:
+            # Medya/video bittikten sonra da tam süre kadar beklenmesini sağla
+            if now - last_busy_time < timeout_seconds:
                 time.sleep(3)
                 continue
 
             idle_seconds = tracker.get_idle_seconds()
 
-            if idle_seconds >= args.timeout:
+            if idle_seconds >= timeout_seconds:
                 print(f"[+] {int(idle_seconds)} saniye boşta kalındı. The Frame devreye giriyor...")
                 set_brightness(monitors, args.dim_brightness)
 

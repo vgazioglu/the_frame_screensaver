@@ -1,0 +1,8 @@
+{
+  "uuid": "the-frame-screensaver@vgazioglu",
+  "name": "The Frame Screensaver",
+  "description": "Control the idle screensaver service and its timeout from the Cinnamon panel.",
+  "version": 1,
+  "max-instances": 1,
+  "cinnamon-version": ["5.4", "6.0", "6.2", "6.4", "6.6"]
+}

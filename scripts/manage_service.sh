@@ -23,16 +23,21 @@ command -v python3 >/dev/null 2>&1 || {
 }
 
 function show_usage() {
-  echo "Kullanım: $0 {enable|disable|start|stop|restart|status|test}"
+  echo "Kullanım: $0 {enable|disable|start|stop|restart|status|test|install-applet}"
   echo ""
   echo "Komutlar:"
-  echo "  enable  : 5 dk inaktiflik servisini kurar, otomatik başlatmayı açar ve servisi çalıştırır."
+  echo "  enable  : Boşta kalma servisini kurar, otomatik başlatmayı açar ve servisi çalıştırır."
   echo "  disable : Otomatik başlatmayı kapatır ve servisi durdurur."
   echo "  start   : Servisi hemen başlatır."
   echo "  stop    : Servisi durdurur."
   echo "  restart : Servisi yeniden başlatır."
   echo "  status  : Servisin çalışma durumunu gösterir."
   echo "  test    : Servisi arka plana atmadan terminalde ön planda test eder."
+  echo "  install-applet : Cinnamon panel uygulamacığını kullanıcı hesabına kurar."
+}
+
+function install_applet() {
+  "${SCRIPT_DIR}/install_cinnamon_applet.sh"
 }
 
 function install_and_enable() {
@@ -42,7 +47,7 @@ function install_and_enable() {
   echo "[*] Servis dosyası oluşturuluyor: ${SERVICE_FILE}"
   cat <<EOF > "${SERVICE_FILE}"
 [Unit]
-Description=Samsung The Frame Screensaver (5 Min Inactivity Watcher)
+Description=Samsung The Frame Screensaver (Configurable Inactivity Watcher)
 After=graphical-session.target
 PartOf=graphical-session.target
 
@@ -69,7 +74,7 @@ EOF
   echo "=========================================================="
   echo "✅ The Frame Ekran Koruyucu Servisi Başarıyla Kuruldu!"
   echo "=========================================================="
-  echo "• Bilgisayarınız 3 dakika (180 sn) inaktif kalınca otomatik devreye girecektir."
+  echo "• Ekran koruyucu uygulama ayarlarında seçilen süre sonunda devreye girer."
   echo "• Biri fareyi oynatır veya [Esc] tuşuna basarsa ekran koruyucu kapanır"
   echo "  ve hemen Cinnamon gerçek kilit ekranı devreye girer."
   echo "• Durumu kontrol etmek için: $0 status"
@@ -115,6 +120,9 @@ case "${ACTION}" in
   test)
     echo "[*] Servis ön planda (Ctrl+C ile durdurun) çalıştırılıyor..."
     python3 "${DAEMON_SCRIPT}"
+    ;;
+  install-applet)
+    install_applet
     ;;
   *)
     show_usage

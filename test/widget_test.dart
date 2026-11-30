@@ -128,11 +128,12 @@ void main() {
     expect(ArtworkRepository.isViolentOrInappropriate("Reclining Nude"), isFalse);
   });
 
-  test('FrameSettings serializes and deserializes backlight dimming and cycle minutes accurately', () {
+  test('FrameSettings serializes and deserializes timeout and cycle settings accurately', () {
     const original = FrameSettings(
       matteDimmingFactor: 0.72,
       enableAmbientDimming: true,
       autoCycleSeconds: 180,
+      idleTimeoutMinutes: 15,
       fitMode: ArtworkFitMode.samsungNoMat,
       enableCanvasTexture: true,
     );
@@ -140,13 +141,27 @@ void main() {
     final json = original.toJson();
     expect(json['matteDimmingFactor'], 0.72);
     expect(json['autoCycleSeconds'], 180);
+    expect(json['idleTimeoutMinutes'], 15);
     expect(json['enableAmbientDimming'], true);
 
     final recovered = FrameSettings.fromJson(json);
     expect(recovered.matteDimmingFactor, 0.72);
     expect(recovered.autoCycleSeconds, 180);
+    expect(recovered.idleTimeoutMinutes, 15);
     expect(recovered.enableAmbientDimming, true);
     expect(recovered.fitMode, ArtworkFitMode.samsungNoMat);
+  });
+
+  test('FrameSettings defaults and validates the screensaver idle timeout', () {
+    expect(const FrameSettings().idleTimeoutMinutes, 3);
+    expect(
+      FrameSettings.fromJson({'idleTimeoutMinutes': 4}).idleTimeoutMinutes,
+      3,
+    );
+    expect(
+      FrameSettings.fromJson({'idleTimeoutMinutes': 60}).idleTimeoutMinutes,
+      60,
+    );
   });
 
   test('ArtworkRepository saves, loads, and clears shown history to disk', () async {

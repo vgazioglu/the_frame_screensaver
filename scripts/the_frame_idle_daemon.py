@@ -17,8 +17,9 @@ import subprocess
 import sys
 import time
 
+from idle_timeout import get_idle_timeout_seconds
+
 # Configuration
-IDLE_THRESHOLD_SECONDS = int(os.environ.get("IDLE_TIMEOUT_SECONDS", 180))  # 3 minutes default (180s)
 CHECK_INTERVAL_SECONDS = 5
 BINARY_PATH = os.path.expanduser("~/Projects/the_frame_screensaver/build/linux/x64/release/bundle/the_frame_screensaver")
 
@@ -235,7 +236,8 @@ def main():
     signal.signal(signal.SIGINT, handle_signal)
     signal.signal(signal.SIGTERM, handle_signal)
 
-    print(f"[+] The Frame Idle Watcher started. Monitoring inactivity (threshold: {IDLE_THRESHOLD_SECONDS}s / {IDLE_THRESHOLD_SECONDS // 60}m)...")
+    idle_threshold_seconds = get_idle_timeout_seconds()
+    print(f"[+] The Frame Idle Watcher started. Monitoring inactivity (threshold: {idle_threshold_seconds}s / {idle_threshold_seconds // 60}m)...")
     sys.stdout.flush()
 
     last_log_time = 0.0
@@ -245,6 +247,7 @@ def main():
 
     while running:
         try:
+            idle_threshold_seconds = get_idle_timeout_seconds()
             is_cinnamon_active = is_cinnamon_screensaver_active()
 
             # Durum 1: Sistem (Cinnamon) şu anda kilitli
@@ -285,10 +288,10 @@ def main():
                 time.sleep(CHECK_INTERVAL_SECONDS)
                 continue
 
-            # Durum 3: Kilit açıldıktan sonra koruma süresi (en az IDLE_THRESHOLD_SECONDS geçmeli)
+            # Durum 3: Kilit açıldıktan sonra seçilen bekleme süresi geçmeli
             now = time.time()
             time_since_unlock = now - last_unlock_time
-            if time_since_unlock < IDLE_THRESHOLD_SECONDS:
+            if time_since_unlock < idle_threshold_seconds:
                 time.sleep(CHECK_INTERVAL_SECONDS)
                 continue
 
@@ -303,8 +306,8 @@ def main():
                 time.sleep(CHECK_INTERVAL_SECONDS)
                 continue
 
-            # Medya durdurulduktan veya bittikten sonra da tam IDLE_THRESHOLD_SECONDS beklenmeli
-            if now - last_busy_time < IDLE_THRESHOLD_SECONDS:
+            # Medya durdurulduktan veya bittikten sonra da tam süre beklenmeli
+            if now - last_busy_time < idle_threshold_seconds:
                 time.sleep(CHECK_INTERVAL_SECONDS)
                 continue
 
@@ -312,14 +315,14 @@ def main():
 
             # Periyodik durum bilgisi (Her 60 saniyede bir log yaz)
             if now - last_log_time >= 60.0 and idle_sec >= 30.0:
-                print(f"[*] Sistem inaktiflik süresi: {idle_sec:.0f}s / {IDLE_THRESHOLD_SECONDS}s")
+                print(f"[*] Sistem inaktiflik süresi: {idle_sec:.0f}s / {idle_threshold_seconds}s")
                 sys.stdout.flush()
                 last_log_time = now
 
-            # 3 dakika (180 saniye) inaktiflik tamamlandığında:
-            if idle_sec >= IDLE_THRESHOLD_SECONDS:
+            # Seçilen inaktiflik süresi tamamlandığında:
+            if idle_sec >= idle_threshold_seconds:
                 if not is_cinnamon_screensaver_active() and not is_screensaver_binary_running():
-                    print(f"[*] İnaktiflik eşiği aşıldı ({idle_sec:.0f}s >= {IDLE_THRESHOLD_SECONDS}s). The Frame Ekran Koruyucu başlatılıyor...")
+                    print(f"[*] İnaktiflik eşiği aşıldı ({idle_sec:.0f}s >= {idle_threshold_seconds}s). The Frame Ekran Koruyucu başlatılıyor...")
                     sys.stdout.flush()
 
                     # Ekran koruyucuyu Popen ile başlat ve Cinnamon kilit ekranını dinamik olarak izle:

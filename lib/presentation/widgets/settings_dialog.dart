@@ -196,7 +196,49 @@ class SettingsOverlay extends StatelessWidget {
                 ],
                 const SizedBox(height: 18.0),
 
-                // 3. Otomatik Geçiş Süresi
+                // 3. Ekran koruyucu devreye girme süresi
+                const Text(
+                  'EKRAN KORUYUCU DEVREYE GİRME SÜRESİ',
+                  style: TextStyle(
+                    color: Color(0xFFC49F6E),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+                const SizedBox(height: 8.0),
+                Wrap(
+                  spacing: 8.0,
+                  runSpacing: 8.0,
+                  children: FrameSettings.idleTimeoutOptions.map((minutes) {
+                    final isSelected =
+                        settings.idleTimeoutMinutes == minutes;
+                    return ChoiceChip(
+                      label: Text('$minutes dakika'),
+                      selected: isSelected,
+                      selectedColor: const Color(0xFFC49F6E),
+                      backgroundColor: const Color(0x332C2C2E),
+                      labelStyle: TextStyle(
+                        color: isSelected
+                            ? Colors.black
+                            : const Color(0xFFD1D1D6),
+                        fontWeight:
+                            isSelected ? FontWeight.bold : FontWeight.normal,
+                        fontSize: 12.0,
+                      ),
+                      onSelected: (val) {
+                        if (val) {
+                          controller.updateSettings(
+                            settings.copyWith(idleTimeoutMinutes: minutes),
+                          );
+                        }
+                      },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 18.0),
+
+                // 4. Otomatik Geçiş Süresi
                 const Text(
                   'TABLO GEÇİŞ SÜRESİ',
                   style: TextStyle(

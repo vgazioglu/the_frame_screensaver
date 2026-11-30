@@ -41,6 +41,12 @@ enum ArtworkFitMode {
 }
 
 class FrameSettings {
+  static const List<int> idleTimeoutOptions = [3, 5, 15, 30, 45, 60];
+
+  static int _parseIdleTimeoutMinutes(dynamic value) {
+    return value is int && idleTimeoutOptions.contains(value) ? value : 3;
+  }
+
   final FrameBezelStyle bezelStyle;
   final PassepartoutStyle matStyle;
   final ArtworkFitMode fitMode;
@@ -50,6 +56,7 @@ class FrameSettings {
   final bool enableCanvasTexture;
   final bool enableAmbientDimming;
   final int autoCycleSeconds;
+  final int idleTimeoutMinutes;
   final double matteDimmingFactor; // 0.5 to 1.0
 
   const FrameSettings({
@@ -62,6 +69,7 @@ class FrameSettings {
     this.enableCanvasTexture = true,
     this.enableAmbientDimming = true,
     this.autoCycleSeconds = 300, // 5 minutes default
+    this.idleTimeoutMinutes = 3,
     this.matteDimmingFactor = 0.85,
   });
 
@@ -75,6 +83,7 @@ class FrameSettings {
     bool? enableCanvasTexture,
     bool? enableAmbientDimming,
     int? autoCycleSeconds,
+    int? idleTimeoutMinutes,
     double? matteDimmingFactor,
   }) {
     return FrameSettings(
@@ -87,6 +96,7 @@ class FrameSettings {
       enableCanvasTexture: enableCanvasTexture ?? this.enableCanvasTexture,
       enableAmbientDimming: enableAmbientDimming ?? this.enableAmbientDimming,
       autoCycleSeconds: autoCycleSeconds ?? this.autoCycleSeconds,
+      idleTimeoutMinutes: idleTimeoutMinutes ?? this.idleTimeoutMinutes,
       matteDimmingFactor: matteDimmingFactor ?? this.matteDimmingFactor,
     );
   }
@@ -101,6 +111,7 @@ class FrameSettings {
         'enableCanvasTexture': enableCanvasTexture,
         'enableAmbientDimming': enableAmbientDimming,
         'autoCycleSeconds': autoCycleSeconds,
+        'idleTimeoutMinutes': idleTimeoutMinutes,
         'matteDimmingFactor': matteDimmingFactor,
       };
 
@@ -124,6 +135,8 @@ class FrameSettings {
       enableCanvasTexture: json['enableCanvasTexture'] as bool? ?? true,
       enableAmbientDimming: json['enableAmbientDimming'] as bool? ?? true,
       autoCycleSeconds: (json['autoCycleSeconds'] as num?)?.toInt() ?? 300,
+      idleTimeoutMinutes:
+          _parseIdleTimeoutMinutes(json['idleTimeoutMinutes']),
       matteDimmingFactor:
           (json['matteDimmingFactor'] as num?)?.toDouble() ?? 0.85,
     );
