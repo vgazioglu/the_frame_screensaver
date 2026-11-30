@@ -7,6 +7,22 @@ import 'package:path/path.dart' as p;
 import '../core/models/artwork.dart';
 import '../core/models/frame_settings.dart';
 
+class ClassicalMuseumCollection {
+  final String qid;
+  final String name;
+  final int minSitelinks;
+  final String? fixedArtistQid;
+  final String? fixedArtistName;
+
+  const ClassicalMuseumCollection({
+    required this.qid,
+    required this.name,
+    this.minSitelinks = 2,
+    this.fixedArtistQid,
+    this.fixedArtistName,
+  });
+}
+
 class ArtworkRepository {
   static const String _catalogFileName = 'catalog.json';
   static const String _paintingsDirName = 'paintings';
@@ -25,6 +41,63 @@ class ArtworkRepository {
 
   bool _initialized = false;
   Future<void> _historyWriteQueue = Future<void>.value();
+  final Map<String, List<Map<String, String>>> _museumQueryCache = {};
+  List<Map<String, String>>? _nudeCandidatesCache;
+
+  static const List<ClassicalMuseumCollection> classicalMuseumCollections = [
+    ClassicalMuseumCollection(
+      qid: 'Q3044768',
+      name: 'Musée du Louvre, Paris',
+      minSitelinks: 4,
+    ),
+    ClassicalMuseumCollection(
+      qid: 'Q160112',
+      name: 'Museo del Prado, Madrid',
+      minSitelinks: 4,
+    ),
+    ClassicalMuseumCollection(
+      qid: 'Q95569',
+      name: 'Kunsthistorisches Museum, Vienna',
+      minSitelinks: 2,
+    ),
+    ClassicalMuseumCollection(
+      qid: 'Q51252',
+      name: 'Uffizi Gallery, Florence',
+      minSitelinks: 2,
+    ),
+    ClassicalMuseumCollection(
+      qid: 'Q190804',
+      name: 'Rijksmuseum, Amsterdam',
+      minSitelinks: 2,
+    ),
+    ClassicalMuseumCollection(
+      qid: 'Q180788',
+      name: 'The National Gallery, London',
+      minSitelinks: 3,
+    ),
+    ClassicalMuseumCollection(
+      qid: 'Q23402',
+      name: "Musée d'Orsay, Paris",
+      minSitelinks: 3,
+    ),
+    ClassicalMuseumCollection(
+      qid: 'Q844926',
+      name: 'MUNCH Museum, Oslo',
+      minSitelinks: 0,
+      fixedArtistQid: 'Q41406',
+      fixedArtistName: 'Edvard Munch',
+    ),
+    ClassicalMuseumCollection(
+      qid: 'Q224124',
+      name: 'Van Gogh Museum, Amsterdam',
+      minSitelinks: 1,
+    ),
+    ClassicalMuseumCollection(
+      qid: 'Q303139',
+      name: 'Österreichische Galerie Belvedere, Vienna',
+      minSitelinks: 1,
+    ),
+  ];
 
   ArtworkRepository({
     Directory? cacheDir,
@@ -577,6 +650,8 @@ class ArtworkRepository {
       'skeleton',
       'carcass',
       'nightmarish',
+      'suicide',
+      'brothel',
     ];
     final t = title.toLowerCase();
     final d = (description ?? '').toLowerCase();
@@ -586,6 +661,114 @@ class ArtworkRepository {
       }
     }
     return false;
+  }
+
+  static const Map<String, String> _defaultHttpHeaders = {
+    'User-Agent':
+        'TheFrameScreensaver/1.0 (Linux; x86_64; contact: art-screensaver@local.org)',
+    'Accept': 'image/jpeg,image/*,*/*',
+  };
+
+  /// HTML etiketlerini, gizli Wikimedia/Wikidata bloklarını ve QuickStatements
+  /// (title QS:, date QS:, label QS:) artıklarını temizler.
+  static String sanitizeMetadataText(String raw) {
+    if (raw.isEmpty) return '';
+    var cleaned = raw
+        .replaceAll(
+          RegExp(
+            r'<div[^>]*display:\s*none[^>]*>.*?</div>',
+            caseSensitive: false,
+            dotAll: true,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(
+            r'<span[^>]*noprint[^>]*>.*?</span>',
+            caseSensitive: false,
+            dotAll: true,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(r'<br\s*/?>|</(?:div|p|li|tr|td)>', caseSensitive: false),
+          ' ',
+        )
+        .replaceAll(RegExp(r'<[^>]+>'), '')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&#160;', ' ')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&#039;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll('&ndash;', '–')
+        .replaceAll('&mdash;', '—')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&')
+        .replaceAll(
+          RegExp(r'Edit this at Wikidata', caseSensitive: false),
+          '',
+        )
+        .replaceFirst(
+          RegExp(
+            r'\s*(?:title|date|label)?\s*QS:.*$',
+            caseSensitive: false,
+            dotAll: true,
+          ),
+          '',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return cleaned;
+  }
+
+  /// Ressam adındaki yaşam yıllarını, parantez içi notları ve Wikimedia rol
+  /// eklerini ("– artist", "– Creator Details") ayıklar.
+  static String sanitizeArtistName(String raw) {
+    final cleaned = sanitizeMetadataText(raw);
+    if (cleaned.isEmpty) return '';
+    final cutMatch = RegExp(
+      r'\(| – | — | - artist\b| - creator\b',
+      caseSensitive: false,
+    ).firstMatch(cleaned);
+    final base = cutMatch != null ? cleaned.substring(0, cutMatch.start) : cleaned;
+    return base.replaceAll(RegExp(r'[,;:\-]+$'), '').trim();
+  }
+
+  static double? _detectAutoFocalY(String titleLower) {
+    if (titleLower.contains('portrait') ||
+        titleLower.contains('madame') ||
+        titleLower.contains('monsieur') ||
+        titleLower.contains('lady') ||
+        titleLower.contains('woman') ||
+        titleLower.contains('family')) {
+      return -0.60;
+    }
+    return null;
+  }
+
+  Future<File?> _downloadAndValidatePainting(
+    String imgUrl,
+    String targetFilePath, {
+    Map<String, String>? headers,
+  }) async {
+    final imgResponse = await http
+        .get(Uri.parse(imgUrl), headers: headers ?? _defaultHttpHeaders)
+        .timeout(const Duration(seconds: 25));
+
+    if (imgResponse.statusCode != 200 || imgResponse.bodyBytes.length <= 50000) {
+      return null;
+    }
+
+    final file = File(targetFilePath);
+    await file.writeAsBytes(imgResponse.bodyBytes);
+
+    if (!isLandscapeJpeg(file) || hasFrameOrExcessiveBorders(file)) {
+      await file.delete();
+      return null;
+    }
+    return file;
   }
 
   static String _humanizeFilename(String baseNameNoExt) {
@@ -599,15 +782,38 @@ class ArtworkRepository {
     return words.isEmpty ? 'Untitled Artwork' : words.join(' ');
   }
 
+  static bool _isGenericLocalArchive(Artwork art) =>
+      art.id.startsWith('local-') && art.artist == 'Archive Collection';
+
+  Future<void> _writeCatalogAtomically(List<Artwork> artworks) async {
+    if (!await _cacheDir.exists()) {
+      await _cacheDir.create(recursive: true);
+    }
+    final catalogJson = jsonEncode(
+      artworks
+          .where((a) => a.localFilePath != null)
+          .map((a) => a.toJson())
+          .toList(),
+    );
+    final tmpFile = File('${_catalogFile.path}.tmp');
+    await tmpFile.writeAsString(catalogJson, flush: true);
+    await tmpFile.rename(_catalogFile.path);
+  }
+
   /// Loads all artworks: strictly landscape (aspect ratio >= 1.45) with valid files (> 50KB),
   /// including any manually downloaded paintings in the archive directory.
-  Future<List<Artwork>> loadAllArtworks() async {
+  Future<List<Artwork>> loadAllArtworks() => _loadAllArtworks();
+
+  Future<List<Artwork>> _loadAllArtworks({
+    String? skipAutoRegisterFileName,
+  }) async {
     await init();
 
     final artworks = <Artwork>[...bundledMasterpieces];
     final seenUrls = <String>{};
     final seenKeys = <String>{};
     final seenFileNames = <String>{};
+    final indexByFileName = <String, int>{};
     bool catalogUpdated = false;
 
     for (final b in bundledMasterpieces) {
@@ -620,33 +826,66 @@ class ArtworkRepository {
         final list = jsonDecode(content) as List<dynamic>;
         for (final item in list) {
           final art = Artwork.fromJson(item as Map<String, dynamic>);
-          if (art.localFilePath != null) {
-            final f = File(art.localFilePath!);
-            final fileName = p.basename(art.localFilePath!);
-            final key = '${slugify(art.artist)}_${slugify(art.title)}';
-            final url = art.remoteImageUrl;
+          if (art.localFilePath == null) {
+            catalogUpdated = true;
+            continue;
+          }
 
-            // Yinelenen (Duplicate) koruması
-            if (seenKeys.contains(key) ||
-                seenFileNames.contains(fileName) ||
-                (url != null && seenUrls.contains(url)) ||
-                artworks.any((a) => a.id == art.id)) {
-              continue;
-            }
+          final f = File(art.localFilePath!);
+          final fileName = p.basename(art.localFilePath!);
+          final key = '${slugify(art.artist)}_${slugify(art.title)}';
+          final url = art.remoteImageUrl;
 
-            // Şiddet / dehşet filtresi
-            if (isViolentOrInappropriate(art.title)) {
-              continue;
-            }
+          // Şiddet / dehşet filtresi
+          if (isViolentOrInappropriate(art.title)) {
+            catalogUpdated = true;
+            continue;
+          }
 
-            if (await f.exists() &&
-                await f.length() > 50000 &&
-                isLandscapeJpeg(f)) {
-              artworks.add(art);
-              seenKeys.add(key);
-              seenFileNames.add(fileName);
-              if (url != null) seenUrls.add(url);
+          if (seenFileNames.contains(fileName)) {
+            final existingIdx = indexByFileName[fileName];
+            if (existingIdx != null &&
+                _isGenericLocalArchive(artworks[existingIdx]) &&
+                !_isGenericLocalArchive(art)) {
+              final old = artworks[existingIdx];
+              final oldKey = '${slugify(old.artist)}_${slugify(old.title)}';
+              if (!seenKeys.contains(key) &&
+                  (url == null || !seenUrls.contains(url)) &&
+                  !artworks.any((a) => a.id == art.id) &&
+                  await f.exists() &&
+                  await f.length() > 50000 &&
+                  isLandscapeJpeg(f)) {
+                seenKeys.remove(oldKey);
+                if (old.remoteImageUrl != null) {
+                  seenUrls.remove(old.remoteImageUrl);
+                }
+                artworks[existingIdx] = art;
+                seenKeys.add(key);
+                if (url != null) seenUrls.add(url);
+              }
             }
+            catalogUpdated = true;
+            continue;
+          }
+
+          // Yinelenen (Duplicate) koruması
+          if (seenKeys.contains(key) ||
+              (url != null && seenUrls.contains(url)) ||
+              artworks.any((a) => a.id == art.id)) {
+            catalogUpdated = true;
+            continue;
+          }
+
+          if (await f.exists() &&
+              await f.length() > 50000 &&
+              isLandscapeJpeg(f)) {
+            artworks.add(art);
+            indexByFileName[fileName] = artworks.length - 1;
+            seenKeys.add(key);
+            seenFileNames.add(fileName);
+            if (url != null) seenUrls.add(url);
+          } else {
+            catalogUpdated = true;
           }
         }
       } catch (_) {}
@@ -659,6 +898,10 @@ class ArtworkRepository {
       for (final entity in entities) {
         if (entity is! File) continue;
         final fileName = p.basename(entity.path);
+        if (skipAutoRegisterFileName != null &&
+            fileName == skipAutoRegisterFileName) {
+          continue;
+        }
         final ext = p.extension(fileName).toLowerCase();
         if (ext != '.jpg' && ext != '.jpeg' && ext != '.png') continue;
         if (seenFileNames.contains(fileName)) continue;
@@ -692,10 +935,7 @@ class ArtworkRepository {
 
     if (catalogUpdated) {
       try {
-        final catalogJson = jsonEncode(
-          artworks.where((a) => a.localFilePath != null).map((a) => a.toJson()).toList(),
-        );
-        await _catalogFile.writeAsString(catalogJson);
+        await _writeCatalogAtomically(artworks);
       } catch (_) {}
     }
 
@@ -731,19 +971,857 @@ class ArtworkRepository {
         .trim();
   }
 
-  /// Dynamically fetches a brand-new 4K Landscape Oil Painting online:
-  /// Prioritizes the 860+ CC0 Oil Painting pool at The Cleveland Museum of Art CDN,
-  /// plus any un-downloaded Curated World Museum masterpieces.
+  static String normalizeWikimediaFilePathUrl(String rawUrl, {int width = 2560}) {
+    var url = rawUrl.trim();
+    if (url.startsWith('http://')) {
+      url = 'https://${url.substring(7)}';
+    }
+    if (!url.contains('?')) {
+      url = '$url?width=$width';
+    }
+    return url;
+  }
+
+  static String buildWikidataMuseumQuery(ClassicalMuseumCollection museum) {
+    if (museum.fixedArtistQid != null) {
+      return '''
+SELECT DISTINCT ?itemLabel (YEAR(?inception) AS ?year) ?image ?w ?h ?sitelinks WHERE {
+  ?item wdt:P170 wd:${museum.fixedArtistQid} ;
+        wdt:P195 wd:${museum.qid} ;
+        wdt:P31 wd:Q3305213 ;
+        wdt:P18 ?image ;
+        wdt:P2049 ?w ;
+        wdt:P2048 ?h ;
+        wikibase:sitelinks ?sitelinks .
+  FILTER(?sitelinks >= ${museum.minSitelinks})
+  FILTER(?h > 0 && (?w / ?h) >= 1.45 && (?w / ?h) <= 2.10)
+  OPTIONAL { ?item wdt:P571 ?inception . FILTER(YEAR(?inception) <= 1944) }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,no,de". }
+}
+LIMIT 80
+''';
+    }
+
+    return '''
+SELECT DISTINCT ?artistLabel ?itemLabel (YEAR(?inception) AS ?year) ?image ?w ?h ?sitelinks WHERE {
+  ?item wdt:P195 wd:${museum.qid} ;
+        wdt:P31 wd:Q3305213 ;
+        wdt:P18 ?image ;
+        wdt:P170 ?artist ;
+        wdt:P2049 ?w ;
+        wdt:P2048 ?h ;
+        wikibase:sitelinks ?sitelinks .
+  FILTER(?sitelinks >= ${museum.minSitelinks})
+  FILTER(?h > 0 && (?w / ?h) >= 1.45 && (?w / ?h) <= 2.10)
+  ?item wdt:P186 wd:Q296955 .
+  ?artist wdt:P570 ?death .
+  FILTER(YEAR(?death) <= 1954)
+  OPTIONAL { ?item wdt:P571 ?inception . FILTER(YEAR(?inception) <= YEAR(?death)) }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,fr,de,es,it,nl,no". }
+}
+LIMIT 80
+''';
+  }
+
+  static String buildWikidataNudeQuery({int minSitelinks = 4}) => '''
+SELECT DISTINCT ?artistLabel ?itemLabel ?museumLabel (YEAR(?inception) AS ?year) ?image ?w ?h ?sitelinks WHERE {
+  ?item wdt:P136 wd:Q40446 ;
+        wdt:P31 wd:Q3305213 ;
+        wdt:P186 wd:Q296955 ;
+        wdt:P18 ?image ;
+        wdt:P170 ?artist ;
+        wdt:P2049 ?w ;
+        wdt:P2048 ?h ;
+        wikibase:sitelinks ?sitelinks .
+  FILTER(?sitelinks >= $minSitelinks)
+  FILTER(?h > 0 && (?w / ?h) >= 1.45 && (?w / ?h) <= 2.10)
+  ?artist wdt:P570 ?death .
+  FILTER(YEAR(?death) <= 1954)
+  OPTIONAL { ?item wdt:P195 ?museum . }
+  OPTIONAL { ?item wdt:P571 ?inception . FILTER(YEAR(?inception) <= YEAR(?death)) }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,fr,de,es,it,nl". }
+}
+LIMIT 120
+''';
+
+  static bool _isRejectedArtistName(String artistLower) =>
+      artistLower.contains('unknown') ||
+      artistLower.contains('anonymous') ||
+      artistLower.contains('anonym') ||
+      artistLower.contains('unidentified') ||
+      artistLower.contains('master artist') ||
+      artistLower.contains('workshop of') ||
+      artistLower.contains('circle of') ||
+      artistLower.contains('school of') ||
+      artistLower.contains('follower of') ||
+      artistLower.startsWith('after ');
+
+  Future<Artwork?> fetchClassicalNudeMasterpiece({
+    List<String> excludeIds = const [],
+  }) async {
+    await init();
+
+    const rejectedKeywords = [
+      'sketch',
+      'draft',
+      'drawing',
+      'frame',
+      'scroll',
+      'fragment',
+      'mural',
+      'cassone',
+      'icon',
+      'triptych',
+      'diptych',
+      'polyptych',
+      'altarpiece',
+      'detail',
+      'study',
+      'verso',
+      'recto',
+      'cupid',
+      'chicos',
+      'boy',
+      'child',
+      'infant',
+      'putti',
+      'cherub',
+      'drunkenness',
+      'img ',
+      'img_',
+      'dsc',
+    ];
+    final qidPattern = RegExp(r'^Q\d+$');
+
+    if (_nudeCandidatesCache == null) {
+      try {
+        final uri = Uri.https('query.wikidata.org', '/sparql', {
+          'query': buildWikidataNudeQuery(),
+        });
+        final response = await http.get(
+          uri,
+          headers: {
+            'User-Agent': _defaultHttpHeaders['User-Agent']!,
+            'Accept': 'application/sparql-results+json',
+          },
+        ).timeout(const Duration(seconds: 20));
+
+        if (response.statusCode != 200) return null;
+
+        final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+        final bindings = ((decoded['results'] as Map<String, dynamic>?)?[
+                    'bindings'] as List<dynamic>?) ??
+            const [];
+
+        final rawRows = <({
+          int sitelinks,
+          String artist,
+          String title,
+          String museum,
+          String year,
+          String image,
+        })>[];
+        for (final raw in bindings) {
+          final row = raw as Map<String, dynamic>;
+          final artist =
+              (row['artistLabel'] as Map<String, dynamic>?)?['value']
+                      ?.toString()
+                      .trim() ??
+                  '';
+          final title =
+              (row['itemLabel'] as Map<String, dynamic>?)?['value']
+                      ?.toString()
+                      .trim() ??
+                  '';
+          final image =
+              (row['image'] as Map<String, dynamic>?)?['value']
+                      ?.toString()
+                      .trim() ??
+                  '';
+          if (artist.isEmpty || title.isEmpty || image.isEmpty) continue;
+          if (qidPattern.hasMatch(artist) || qidPattern.hasMatch(title)) {
+            continue;
+          }
+
+          var museum =
+              (row['museumLabel'] as Map<String, dynamic>?)?['value']
+                      ?.toString()
+                      .trim() ??
+                  '';
+          if (museum == 'Department of Paintings of the Louvre') {
+            museum = 'Musée du Louvre, Paris';
+          } else if (museum.isEmpty || qidPattern.hasMatch(museum)) {
+            museum = 'Classical Museum Collection';
+          }
+
+          final year =
+              (row['year'] as Map<String, dynamic>?)?['value']
+                      ?.toString()
+                      .trim() ??
+                  '';
+          final sitelinks = int.tryParse(
+                (row['sitelinks'] as Map<String, dynamic>?)?['value']
+                        ?.toString() ??
+                    '0',
+              ) ??
+              0;
+
+          rawRows.add((
+            sitelinks: sitelinks,
+            artist: artist,
+            title: title,
+            museum: museum,
+            year: year,
+            image: image,
+          ));
+        }
+
+        rawRows.sort((a, b) => b.sitelinks.compareTo(a.sitelinks));
+
+        final deduped = <Map<String, String>>[];
+        final seenSlugs = <String>{};
+        final seenImages = <String>{};
+        for (final r in rawRows) {
+          final slug = slugify('${r.artist}_${r.title}');
+          final normImg = normalizeWikimediaFilePathUrl(r.image, width: 2560);
+          if (slug.isEmpty ||
+              !seenSlugs.add(slug) ||
+              !seenImages.add(normImg)) {
+            continue;
+          }
+          deduped.add({
+            'artist': r.artist,
+            'title': r.title,
+            'museum': r.museum,
+            'year': r.year,
+            'image': r.image,
+          });
+        }
+        _nudeCandidatesCache = deduped;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final candidates = _nudeCandidatesCache;
+    if (candidates == null || candidates.isEmpty) return null;
+
+    final existingArtworks = await loadAllArtworks();
+    final existingUrls = existingArtworks
+        .map((a) => a.remoteImageUrl)
+        .whereType<String>()
+        .toSet();
+
+    for (final item in candidates) {
+      final artist = item['artist']!;
+      final title = item['title']!;
+      final museum = item['museum']!;
+      final year = item['year']!;
+      final rawImage = item['image']!;
+
+      if (artist.length > 70 || title.length > 120) continue;
+      if (_isRejectedArtistName(artist.toLowerCase())) continue;
+      if (isViolentOrInappropriate(title)) continue;
+
+      final titleLower = title.toLowerCase();
+      final imageLower = rawImage.toLowerCase();
+      if (rejectedKeywords.any(
+        (kw) => titleLower.contains(kw) || imageLower.contains(kw),
+      )) {
+        continue;
+      }
+      if (imageLower.endsWith('.svg') ||
+          imageLower.endsWith('.pdf') ||
+          imageLower.endsWith('.djvu')) {
+        continue;
+      }
+
+      final slugId = slugify('${artist}_$title');
+      if (slugId.isEmpty ||
+          slugId.length > 120 ||
+          excludeIds.contains(slugId) ||
+          excludeIds.contains('local-$slugId')) {
+        continue;
+      }
+
+      final imgUrl = normalizeWikimediaFilePathUrl(rawImage, width: 2560);
+      if (existingUrls.contains(imgUrl)) continue;
+
+      final targetFilePath = p.join(_paintingsDir.path, '$slugId.jpg');
+      if (await File(targetFilePath).exists()) continue;
+
+      final file = await _downloadAndValidatePainting(imgUrl, targetFilePath);
+      if (file == null) continue;
+
+      final newArt = Artwork(
+        id: slugId,
+        title: title,
+        artist: artist,
+        year: year,
+        medium: 'Oil on canvas',
+        museum: museum,
+        localFilePath: targetFilePath,
+        remoteImageUrl: imgUrl,
+        focalY: _detectAutoFocalY(titleLower),
+      );
+
+      await saveArtworkToCatalog(newArt);
+      return newArt;
+    }
+
+    return null;
+  }
+
+  /// Dynamically fetches a brand-new high-resolution Landscape Oil Painting online
+  /// from Classical World Museum collections (Louvre, Prado, Kunsthistorisches,
+  /// Uffizi, Rijksmuseum, National Gallery, Musée d'Orsay, MUNCH, Van Gogh,
+  /// Belvedere), Wikimedia Commons (Google Art Project), SMK Copenhagen (CC0),
+  /// Cleveland Museum of Art, Curated World Museums, or The Met.
   Future<Artwork?> fetchRandomOnlineArtwork({List<String> excludeIds = const []}) async {
     await init();
 
-    // 1. Önce 866+ eserlik yüksek hızlı Cleveland Museum 4K CC0 Yağlıboya havuzundan yeni eser ara
-    Artwork? art = await _fetchFromClevelandMuseum(excludeIds);
-    // 2. Yedek olarak küratörlü dünya müzeleri havuzunu dene
+    Artwork? art = await fetchFromClassicalMuseum(excludeIds: excludeIds);
+    art ??= await _fetchFromWikimediaGoogleArt(excludeIds);
+    art ??= await _fetchFromSmkMuseum(excludeIds);
+    art ??= await _fetchFromClevelandMuseum(excludeIds);
     art ??= await _fetchFromCuratedWorldMuseums(excludeIds);
     art ??= await _fetchFromMetMuseum(excludeIds);
 
     return art;
+  }
+
+  Future<Artwork?> fetchFromClassicalMuseum({
+    ClassicalMuseumCollection? museum,
+    List<String> excludeIds = const [],
+  }) async {
+    await init();
+
+    const rejectedKeywords = [
+      'sketch',
+      'draft',
+      'drawing',
+      'frame',
+      'scroll',
+      'fragment',
+      'mural',
+      'cassone',
+      'icon',
+      'triptych',
+      'diptych',
+      'polyptych',
+      'altarpiece',
+      'detail',
+      'study',
+      'verso',
+      'recto',
+      'auto-da-fe',
+      'img ',
+      'img_',
+      'dsc',
+    ];
+    final qidPattern = RegExp(r'^Q\d+$');
+    final random = Random();
+
+    final targets = museum != null
+        ? [museum]
+        : (List<ClassicalMuseumCollection>.from(classicalMuseumCollections)
+              ..shuffle(random))
+            .take(3)
+            .toList();
+
+    for (final m in targets) {
+      List<Map<String, String>>? candidates = _museumQueryCache[m.qid];
+      if (candidates == null) {
+        try {
+          final uri = Uri.https('query.wikidata.org', '/sparql', {
+            'query': buildWikidataMuseumQuery(m),
+          });
+          final response = await http.get(
+            uri,
+            headers: {
+              'User-Agent': _defaultHttpHeaders['User-Agent']!,
+              'Accept': 'application/sparql-results+json',
+            },
+          ).timeout(const Duration(seconds: 18));
+
+          if (response.statusCode != 200) continue;
+
+          final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+          final bindings = ((decoded['results'] as Map<String, dynamic>?)?[
+                      'bindings'] as List<dynamic>?) ??
+              const [];
+
+          final parsed = <Map<String, String>>[];
+          final seenSlug = <String>{};
+          for (final raw in bindings) {
+            final row = raw as Map<String, dynamic>;
+            final title =
+                (row['itemLabel'] as Map<String, dynamic>?)?['value']
+                        ?.toString()
+                        .trim() ??
+                    '';
+            final artist = m.fixedArtistName ??
+                ((row['artistLabel'] as Map<String, dynamic>?)?['value']
+                        ?.toString()
+                        .trim() ??
+                    '');
+            final image =
+                (row['image'] as Map<String, dynamic>?)?['value']
+                        ?.toString()
+                        .trim() ??
+                    '';
+            final year =
+                (row['year'] as Map<String, dynamic>?)?['value']
+                        ?.toString()
+                        .trim() ??
+                    '';
+
+            if (artist.isEmpty || title.isEmpty || image.isEmpty) continue;
+            final dedupKey = slugify('${artist}_$title');
+            if (dedupKey.isEmpty || !seenSlug.add(dedupKey)) continue;
+
+            parsed.add({
+              'artist': artist,
+              'title': title,
+              'year': year,
+              'image': image,
+            });
+          }
+          _museumQueryCache[m.qid] = parsed;
+          candidates = parsed;
+        } catch (_) {
+          continue;
+        }
+      }
+
+      if (candidates.isEmpty) continue;
+      final shuffled = List<Map<String, String>>.from(candidates)
+        ..shuffle(random);
+
+      for (final item in shuffled) {
+        final artist = item['artist']!;
+        final title = item['title']!;
+        final rawImage = item['image']!;
+        final year = item['year']!;
+
+        if (qidPattern.hasMatch(artist) || qidPattern.hasMatch(title)) continue;
+        if (artist.length > 70 || title.length > 120) continue;
+
+        final artistLower = artist.toLowerCase();
+        if (_isRejectedArtistName(artistLower)) {
+          continue;
+        }
+
+        if (isViolentOrInappropriate(title)) continue;
+
+        final titleLower = title.toLowerCase();
+        final imageLower = rawImage.toLowerCase();
+        if (rejectedKeywords.any(
+          (kw) => titleLower.contains(kw) || imageLower.contains(kw),
+        )) {
+          continue;
+        }
+        if (imageLower.endsWith('.svg') ||
+            imageLower.endsWith('.pdf') ||
+            imageLower.endsWith('.djvu')) {
+          continue;
+        }
+
+        final slugId = slugify('${artist}_$title');
+        if (slugId.isEmpty ||
+            slugId.length > 120 ||
+            excludeIds.contains(slugId) ||
+            excludeIds.contains('local-$slugId')) {
+          continue;
+        }
+
+        final targetFilePath = p.join(_paintingsDir.path, '$slugId.jpg');
+        if (await File(targetFilePath).exists()) continue;
+
+        final imgUrl = normalizeWikimediaFilePathUrl(rawImage, width: 2560);
+        final file = await _downloadAndValidatePainting(imgUrl, targetFilePath);
+        if (file == null) continue;
+
+        final newArt = Artwork(
+          id: slugId,
+          title: title,
+          artist: artist,
+          year: year,
+          medium: 'Oil on canvas',
+          museum: m.name,
+          localFilePath: targetFilePath,
+          remoteImageUrl: imgUrl,
+          focalY: _detectAutoFocalY(titleLower),
+        );
+
+        await saveArtworkToCatalog(newArt);
+        return newArt;
+      }
+    }
+    return null;
+  }
+
+  Future<Artwork?> _fetchFromWikimediaGoogleArt(List<String> excludeIds) async {
+    const queries = [
+      'filetype:bitmap "Google Art Project" "oil on canvas"',
+      'filetype:bitmap "Google Art Project" "oil on canvas" landscape',
+      'filetype:bitmap "Google Art Project" "oil on canvas" sea OR harbor OR river',
+      'filetype:bitmap "Google Art Project" "oil on canvas" mountains OR forest OR valley',
+      'filetype:bitmap "Google Art Project" "oil on canvas" sunset OR evening OR winter',
+      'filetype:bitmap "Google Art Project" "oil on canvas" venice OR paris OR rome',
+      'filetype:bitmap "Google Art Project" "oil on panel"',
+    ];
+    const rejectedKeywords = [
+      'sketch',
+      'draft',
+      'drawing',
+      'frame',
+      'scroll',
+      'emaki',
+      'fan',
+      'album',
+      'fragment',
+      'mural',
+      'cassone',
+      'icon',
+      'triptych',
+      'diptych',
+      'polyptych',
+      'altarpiece',
+      'detail',
+      'study',
+      'verso',
+      'recto',
+      'photograph',
+      'diagram',
+      'map',
+      'stamp',
+      'postcard',
+      'sculpture',
+      'statue',
+      'inscribed',
+      'img ',
+      'img_',
+      'dsc',
+      'pxl_',
+    ];
+
+    final random = Random();
+    final shuffledQueries = List<String>.from(queries)..shuffle(random);
+
+    for (final query in shuffledQueries.take(3)) {
+      try {
+        final uri = Uri.https('commons.wikimedia.org', '/w/api.php', {
+          'action': 'query',
+          'generator': 'search',
+          'gsrsearch': query,
+          'gsrnamespace': '6',
+          'gsrlimit': '40',
+          'gsroffset': '${random.nextInt(200)}',
+          'prop': 'imageinfo',
+          'iiprop': 'url|size|mime|extmetadata',
+          'iiurlwidth': '2560',
+          'format': 'json',
+        });
+
+        final response = await http
+            .get(uri, headers: _defaultHttpHeaders)
+            .timeout(const Duration(seconds: 12));
+        if (response.statusCode != 200) continue;
+
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final pagesMap =
+            (data['query'] as Map<String, dynamic>?)?['pages']
+                as Map<String, dynamic>?;
+        if (pagesMap == null || pagesMap.isEmpty) continue;
+
+        final pages = pagesMap.values.toList()..shuffle(random);
+        for (final rawPage in pages) {
+          final page = rawPage as Map<String, dynamic>;
+          final imageInfoList = page['imageinfo'] as List<dynamic>?;
+          if (imageInfoList == null || imageInfoList.isEmpty) continue;
+          final ii = imageInfoList[0] as Map<String, dynamic>;
+
+          if (ii['mime']?.toString() != 'image/jpeg') continue;
+          final w = (ii['width'] as num?)?.toDouble() ?? 0;
+          final h = (ii['height'] as num?)?.toDouble() ?? 0;
+          if (h < 800 || w <= 0) continue;
+          final ratio = w / h;
+          if (ratio < 1.45 || ratio > 2.10) continue;
+
+          final thumbUrl = ii['thumburl']?.toString();
+          final thumbH = (ii['thumbheight'] as num?)?.toDouble() ?? 0;
+          final origUrl = ii['url']?.toString();
+          final imgUrl =
+              (thumbUrl != null && thumbUrl.isNotEmpty && thumbH >= 800)
+                  ? thumbUrl
+                  : origUrl;
+          if (imgUrl == null || imgUrl.isEmpty) continue;
+
+          final meta = ii['extmetadata'] as Map<String, dynamic>? ?? const {};
+          final license = sanitizeMetadataText(
+            (meta['LicenseShortName'] as Map<String, dynamic>?)?['value']
+                    ?.toString() ??
+                '',
+          ).toLowerCase();
+          if (!license.contains('public domain') &&
+              !license.contains('cc0') &&
+              !license.contains('pd')) {
+            continue;
+          }
+
+          final artist = sanitizeArtistName(
+            (meta['Artist'] as Map<String, dynamic>?)?['value']?.toString() ??
+                '',
+          );
+          final artistLower = artist.toLowerCase();
+          if (artist.isEmpty ||
+              artist.length > 70 ||
+              artistLower.contains('unknown') ||
+              artistLower.contains('anonymous') ||
+              artistLower.contains('anonym') ||
+              artistLower.contains('unidentified') ||
+              artistLower.contains('master artist') ||
+              artistLower.contains('workshop of') ||
+              artistLower.contains('circle of') ||
+              artistLower.contains('school of') ||
+              artistLower.startsWith('after ') ||
+              artistLower.contains('follower of')) {
+            continue;
+          }
+
+          var title = sanitizeMetadataText(
+            (meta['ObjectName'] as Map<String, dynamic>?)?['value']
+                    ?.toString() ??
+                '',
+          );
+          final filePageTitle = page['title']?.toString() ?? '';
+          if (title.isEmpty ||
+              title.length > 110 ||
+              title.contains('German:') ||
+              title.contains('French:') ||
+              title.contains('Dutch:')) {
+            var fallback = filePageTitle
+                .replaceFirst(RegExp(r'^File:', caseSensitive: false), '')
+                .replaceFirst(
+                  RegExp(r'\.(?:jpe?g|png)$', caseSensitive: false),
+                  '',
+                )
+                .replaceFirst(
+                  RegExp(
+                    r'\s*[-–—]?\s*Google (?:Art Project|Cultural Institute).*$',
+                    caseSensitive: false,
+                  ),
+                  '',
+                )
+                .replaceAll('_', ' ')
+                .trim();
+            final lowerFallback = fallback.toLowerCase();
+            final lowerArtist = artist.toLowerCase();
+            for (final sep in const [' - ', ' – ', ' — ']) {
+              if (lowerFallback.startsWith('$lowerArtist$sep')) {
+                fallback = fallback
+                    .substring(artist.length + sep.length)
+                    .trim();
+                break;
+              }
+              if (lowerFallback.endsWith('$sep$lowerArtist')) {
+                fallback = fallback
+                    .substring(0, fallback.length - artist.length - sep.length)
+                    .trim();
+                break;
+              }
+            }
+            title = fallback;
+          }
+          if (title.isEmpty || title.length > 110) continue;
+
+          final desc = sanitizeMetadataText(
+            (meta['ImageDescription'] as Map<String, dynamic>?)?['value']
+                    ?.toString() ??
+                '',
+          );
+          if (isViolentOrInappropriate(title, desc)) continue;
+
+          final titleLower = title.toLowerCase();
+          final fileTitleLower = filePageTitle.toLowerCase();
+          if (rejectedKeywords.any(
+            (kw) => titleLower.contains(kw) || fileTitleLower.contains(kw),
+          )) {
+            continue;
+          }
+
+          var year = sanitizeMetadataText(
+            (meta['DateTimeOriginal'] as Map<String, dynamic>?)?['value']
+                    ?.toString() ??
+                '',
+          );
+          if (year.length > 30) {
+            final yearMatch =
+                RegExp(r'\b(1[4-9]\d{2}|20\d{2})\b').firstMatch(year);
+            year = yearMatch?.group(1) ?? '';
+          }
+
+          final slugId = slugify('${artist}_$title');
+          if (slugId.isEmpty ||
+              slugId.length > 120 ||
+              excludeIds.contains(slugId) ||
+              excludeIds.contains('local-$slugId')) {
+            continue;
+          }
+
+          final targetFilePath = p.join(_paintingsDir.path, '$slugId.jpg');
+          if (await File(targetFilePath).exists()) continue;
+
+          final file = await _downloadAndValidatePainting(imgUrl, targetFilePath);
+          if (file == null) continue;
+
+          final newArt = Artwork(
+            id: slugId,
+            title: title,
+            artist: artist,
+            year: year,
+            medium: 'Oil on canvas',
+            museum: 'Google Arts & Culture / Wikimedia Commons',
+            localFilePath: targetFilePath,
+            remoteImageUrl: imgUrl,
+            focalY: _detectAutoFocalY(titleLower),
+          );
+
+          await saveArtworkToCatalog(newArt);
+          return newArt;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  Future<Artwork?> _fetchFromSmkMuseum(List<String> excludeIds) async {
+    const rejectedKeywords = [
+      'sketch',
+      'skitse',
+      'study',
+      'studie',
+      'frame',
+      'fragment',
+      'altarpiece',
+      'altertavle',
+      'triptych',
+      'draft',
+      'drawing',
+    ];
+    final random = Random();
+
+    for (int attempt = 0; attempt < 4; attempt++) {
+      try {
+        final offset = random.nextInt(4500);
+        final uri = Uri.parse(
+          'https://api.smk.dk/api/v1/art/search/?keys=*&filters=[public_domain:true],[has_image:true],[object_names:maleri]&rows=35&offset=$offset',
+        );
+        final response = await http
+            .get(uri, headers: _defaultHttpHeaders)
+            .timeout(const Duration(seconds: 12));
+        if (response.statusCode != 200) continue;
+
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final items = List<dynamic>.from(data['items'] as List<dynamic>? ?? []);
+        items.shuffle(random);
+
+        for (final rawItem in items) {
+          final item = rawItem as Map<String, dynamic>;
+          final w = (item['image_width'] as num?)?.toDouble() ?? 0;
+          final h = (item['image_height'] as num?)?.toDouble() ?? 0;
+          if (h < 800 || w <= 0) continue;
+          final ratio = w / h;
+          if (ratio < 1.45 || ratio > 2.10) continue;
+
+          final techLower = (item['techniques'] as List<dynamic>? ?? [])
+              .map((t) => t.toString())
+              .join(' ')
+              .toLowerCase();
+          if (!techLower.contains('olie') && !techLower.contains('oil')) {
+            continue;
+          }
+          if (techLower.contains('triptych') ||
+              techLower.contains('fresco') ||
+              techLower.contains('frame') ||
+              techLower.contains('ramme')) {
+            continue;
+          }
+
+          final artist =
+              (item['artist'] as List<dynamic>?)?.firstOrNull?.toString().trim() ??
+                  '';
+          final artistLower = artist.toLowerCase();
+          if (artist.isEmpty ||
+              artistLower.contains('unknown') ||
+              artistLower.contains('anonym') ||
+              artistLower.contains('ubekendt')) {
+            continue;
+          }
+
+          final titleEntries = (item['titles'] as List<dynamic>? ?? [])
+              .whereType<Map<String, dynamic>>()
+              .toList();
+          String title = '';
+          for (final t in titleEntries) {
+            if (t['language']?.toString().toLowerCase() == 'engelsk' &&
+                (t['title']?.toString().trim().isNotEmpty ?? false)) {
+              title = t['title'].toString().trim();
+              break;
+            }
+          }
+          if (title.isEmpty && titleEntries.isNotEmpty) {
+            title = titleEntries.first['title']?.toString().trim() ?? '';
+          }
+          if (title.isEmpty || isViolentOrInappropriate(title)) continue;
+
+          final titleLower = title.toLowerCase();
+          if (rejectedKeywords.any((kw) => titleLower.contains(kw))) {
+            continue;
+          }
+
+          final prodDate = (item['production_date'] as List<dynamic>?)
+              ?.whereType<Map<String, dynamic>>()
+              .firstOrNull;
+          final year = prodDate?['period']?.toString().trim() ?? '';
+
+          final thumb = item['image_thumbnail']?.toString() ?? '';
+          if (thumb.isEmpty) continue;
+          final imgUrl = thumb.replaceFirst(RegExp(r'/!\d+,/'), '/!2560,/');
+
+          final slugId = slugify('${artist}_$title');
+          if (slugId.isEmpty ||
+              slugId.length > 120 ||
+              excludeIds.contains(slugId) ||
+              excludeIds.contains('local-$slugId')) {
+            continue;
+          }
+
+          final targetFilePath = p.join(_paintingsDir.path, '$slugId.jpg');
+          if (await File(targetFilePath).exists()) continue;
+
+          final file = await _downloadAndValidatePainting(imgUrl, targetFilePath);
+          if (file == null) continue;
+
+          final newArt = Artwork(
+            id: slugId,
+            title: title,
+            artist: artist,
+            year: year,
+            medium: 'Oil on canvas',
+            museum: 'Statens Museum for Kunst (SMK), Copenhagen',
+            localFilePath: targetFilePath,
+            remoteImageUrl: imgUrl,
+            focalY: _detectAutoFocalY(titleLower),
+          );
+
+          await saveArtworkToCatalog(newArt);
+          return newArt;
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   Future<Artwork?> _fetchFromCuratedWorldMuseums(List<String> excludeIds) async {
@@ -758,6 +1836,7 @@ class ArtworkRepository {
       return mediumLower.contains('oil') &&
           !excludeIds.contains(item['id']) &&
           !excludeIds.contains(idStr) &&
+          !excludeIds.contains('local-$idStr') &&
           !File(targetPath).existsSync();
     }).toList();
     if (available.isEmpty) return null;
@@ -769,40 +1848,25 @@ class ArtworkRepository {
     final targetFilePath = p.join(_paintingsDir.path, '$idStr.jpg');
 
     try {
-      final imgResponse = await http
-          .get(
-            Uri.parse(selected['url']!),
-            headers: {
-              'User-Agent':
-                  'TheFrameScreensaver/1.0 (Linux; x86_64; contact: art-screensaver@local.org)',
-              'Accept': 'image/jpeg,image/*,*/*',
-            },
-          )
-          .timeout(const Duration(seconds: 25));
+      final file = await _downloadAndValidatePainting(
+        selected['url']!,
+        targetFilePath,
+      );
+      if (file == null) return null;
 
-      if (imgResponse.statusCode == 200 && imgResponse.bodyBytes.length > 50000) {
-        final file = File(targetFilePath);
-        await file.writeAsBytes(imgResponse.bodyBytes);
+      final newArt = Artwork(
+        id: idStr,
+        title: title,
+        artist: artist,
+        year: selected['year']!,
+        medium: selected['medium']!,
+        museum: selected['museum']!,
+        localFilePath: targetFilePath,
+        remoteImageUrl: selected['url'],
+      );
 
-        if (!isLandscapeJpeg(file) || hasFrameOrExcessiveBorders(file)) {
-          await file.delete();
-          return null;
-        }
-
-        final newArt = Artwork(
-          id: idStr,
-          title: title,
-          artist: artist,
-          year: selected['year']!,
-          medium: selected['medium']!,
-          museum: selected['museum']!,
-          localFilePath: targetFilePath,
-          remoteImageUrl: selected['url'],
-        );
-
-        await _saveArtworkToCatalog(newArt);
-        return newArt;
-      }
+      await saveArtworkToCatalog(newArt);
+      return newArt;
     } catch (_) {}
     return null;
   }
@@ -909,7 +1973,11 @@ class ArtworkRepository {
           }
 
           final slugId = slugify('${artist}_$title');
-          if (slugId.isEmpty || excludeIds.contains(slugId)) continue;
+          if (slugId.isEmpty ||
+              excludeIds.contains(slugId) ||
+              excludeIds.contains('local-$slugId')) {
+            continue;
+          }
 
           final targetFilePath = p.join(_paintingsDir.path, '$slugId.jpg');
           // Zaten indirilmişse atla ve gerçekten YENİ bir eser bul
@@ -917,51 +1985,23 @@ class ArtworkRepository {
             continue;
           }
 
-          final imgResponse = await http.get(
-            Uri.parse(imgUrl),
-            headers: {
-              'User-Agent':
-                  'TheFrameScreensaver/1.0 (Linux; x86_64; contact: art-screensaver@local.org)',
-            },
-          ).timeout(const Duration(seconds: 25));
+          final file = await _downloadAndValidatePainting(imgUrl, targetFilePath);
+          if (file == null) continue;
 
-          if (imgResponse.statusCode == 200 &&
-              imgResponse.bodyBytes.length > 50000) {
-            final file = File(targetFilePath);
-            await file.writeAsBytes(imgResponse.bodyBytes);
+          final newArt = Artwork(
+            id: slugId,
+            title: title,
+            artist: artist,
+            year: item['creation_date']?.toString() ?? '',
+            medium: technique,
+            museum: 'The Cleveland Museum of Art',
+            localFilePath: targetFilePath,
+            remoteImageUrl: imgUrl,
+            focalY: _detectAutoFocalY(titleLower),
+          );
 
-            // Geniş ekran ve çerçevesiz/temiz kenar kontrolü
-            if (!isLandscapeJpeg(file) || hasFrameOrExcessiveBorders(file)) {
-              await file.delete();
-              continue;
-            }
-
-            // Portre / figüratif eser ise baş hizasını koruyacak focalY ata
-            double? autoFocalY;
-            if (titleLower.contains('portrait') ||
-                titleLower.contains('madame') ||
-                titleLower.contains('monsieur') ||
-                titleLower.contains('lady') ||
-                titleLower.contains('woman') ||
-                titleLower.contains('family')) {
-              autoFocalY = -0.60;
-            }
-
-            final newArt = Artwork(
-              id: slugId,
-              title: title,
-              artist: artist,
-              year: item['creation_date']?.toString() ?? '',
-              medium: technique,
-              museum: 'The Cleveland Museum of Art',
-              localFilePath: targetFilePath,
-              remoteImageUrl: imgUrl,
-              focalY: autoFocalY,
-            );
-
-            await _saveArtworkToCatalog(newArt);
-            return newArt;
-          }
+          await saveArtworkToCatalog(newArt);
+          return newArt;
         }
       } catch (_) {}
     }
@@ -990,80 +2030,80 @@ class ArtworkRepository {
           final artist = data['artistDisplayName'] as String? ?? 'Master Artist';
           final slugId = slugify('${artist}_$title');
           final idStr = slugId.isNotEmpty ? slugId : 'artwork_$objectId';
-          if (excludeIds.contains(idStr)) return null;
+          if (excludeIds.contains(idStr) ||
+              excludeIds.contains('local-$idStr')) {
+            return null;
+          }
 
           final targetFilePath = p.join(_paintingsDir.path, '$idStr.jpg');
 
           if (await File(targetFilePath).exists()) {
-            final existingCatalog = await loadAllArtworks();
-            final match = existingCatalog.where((a) => a.id == idStr).firstOrNull;
-            if (match != null) return match;
+            return null;
           }
 
-          final imgResponse = await http
-              .get(Uri.parse(primaryImage))
-              .timeout(const Duration(seconds: 25));
+          final file = await _downloadAndValidatePainting(
+            primaryImage,
+            targetFilePath,
+          );
+          if (file == null) return null;
 
-          if (imgResponse.statusCode == 200 && imgResponse.bodyBytes.length > 50000) {
-            final file = File(targetFilePath);
-            await file.writeAsBytes(imgResponse.bodyBytes);
+          final newArt = Artwork(
+            id: idStr,
+            title: title,
+            artist: artist,
+            year: data['objectDate'] as String? ?? '',
+            medium: data['medium'] as String? ?? 'Oil on canvas',
+            museum: data['repository'] as String? ?? 'The Met, New York',
+            localFilePath: targetFilePath,
+            remoteImageUrl: primaryImage,
+          );
 
-            if (!isLandscapeJpeg(file) || hasFrameOrExcessiveBorders(file)) {
-              await file.delete();
-              return null;
-            }
-
-            final newArt = Artwork(
-              id: idStr,
-              title: title,
-              artist: artist,
-              year: data['objectDate'] as String? ?? '',
-              medium: data['medium'] as String? ?? 'Oil on canvas',
-              museum: data['repository'] as String? ?? 'The Met, New York',
-              localFilePath: targetFilePath,
-              remoteImageUrl: primaryImage,
-            );
-
-            await _saveArtworkToCatalog(newArt);
-            return newArt;
-          }
+          await saveArtworkToCatalog(newArt);
+          return newArt;
         }
       }
     } catch (_) {}
     return null;
   }
 
-  Future<void> _saveArtworkToCatalog(Artwork art) async {
-    final all = await loadAllArtworks();
+  Future<void> saveArtworkToCatalog(Artwork art) async {
+    await init();
+    final targetFileName =
+        art.localFilePath != null ? p.basename(art.localFilePath!) : null;
+    final all = await _loadAllArtworks(
+      skipAutoRegisterFileName: targetFileName,
+    );
+
+    if (targetFileName != null) {
+      final existingIdx = all.indexWhere(
+        (a) =>
+            a.localFilePath != null &&
+            p.basename(a.localFilePath!) == targetFileName,
+      );
+      if (existingIdx != -1) {
+        if (_isGenericLocalArchive(all[existingIdx]) &&
+            !_isGenericLocalArchive(art)) {
+          all[existingIdx] = art;
+          await _writeCatalogAtomically(all);
+        }
+        return;
+      }
+    }
+
     final normArtistTitle = '${slugify(art.artist)}_${slugify(art.title)}';
     final alreadyExists = all.any((a) {
       if (a.id == art.id) return true;
-      if (art.remoteImageUrl != null && a.remoteImageUrl == art.remoteImageUrl) return true;
+      if (art.remoteImageUrl != null &&
+          a.remoteImageUrl == art.remoteImageUrl) {
+        return true;
+      }
       final existingNorm = '${slugify(a.artist)}_${slugify(a.title)}';
       return existingNorm == normArtistTitle;
     });
 
     if (!alreadyExists) {
       all.add(art);
-      final catalogJson = jsonEncode(
-        all.where((a) => a.localFilePath != null).map((a) => a.toJson()).toList(),
-      );
-      await _catalogFile.writeAsString(catalogJson);
-    }
-  }
-
-  /// Background downloader for offline enrichment (Landscape Only)
-  Future<void> syncCuratedMasterpieces() async {
-    await init();
-    final existingArtworks = await loadAllArtworks();
-    final existingIds = existingArtworks.map((a) => a.id).toSet();
-
-    for (final item in curatedMuseumPool.take(5)) {
-      final id = item['id']!;
-      if (!existingIds.contains(id)) {
-        await fetchRandomOnlineArtwork(excludeIds: existingIds.toList());
-        existingIds.add(id);
-      }
+      await _writeCatalogAtomically(all);
     }
   }
 }

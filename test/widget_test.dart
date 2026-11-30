@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -117,8 +118,14 @@ void main() {
     expect(ArtworkRepository.isViolentOrInappropriate("Perseus's Last Duty"), isTrue);
     expect(ArtworkRepository.isViolentOrInappropriate("The Raft of the Medusa"), isTrue);
     expect(ArtworkRepository.isViolentOrInappropriate("The Christian Martyr's Last Prayer"), isTrue);
+    expect(ArtworkRepository.isViolentOrInappropriate("The Suicide of Saul"), isTrue);
+    expect(ArtworkRepository.isViolentOrInappropriate("Brothel Scene"), isTrue);
     expect(ArtworkRepository.isViolentOrInappropriate("The Starry Night"), isFalse);
     expect(ArtworkRepository.isViolentOrInappropriate("Among the Sierra Nevada, California"), isFalse);
+    expect(ArtworkRepository.isViolentOrInappropriate("The Birth of Venus"), isFalse);
+    expect(ArtworkRepository.isViolentOrInappropriate("Olympia"), isFalse);
+    expect(ArtworkRepository.isViolentOrInappropriate("La maja desnuda"), isFalse);
+    expect(ArtworkRepository.isViolentOrInappropriate("Reclining Nude"), isFalse);
   });
 
   test('FrameSettings serializes and deserializes backlight dimming and cycle minutes accurately', () {
@@ -314,8 +321,18 @@ void main() {
   test('ScreensaverController evicts oldest history via FIFO instead of wiping all history', () async {
     final tempDir = Directory.systemTemp.createTempSync('screensaver_fifo_');
     try {
+      final paintingsDir = Directory('${tempDir.path}/paintings')
+        ..createSync(recursive: true);
+      for (final name in const ['old_1.png', 'old_2.png', 'recent_3.png']) {
+        _writeTestLandscapePng(File('${paintingsDir.path}/$name'));
+      }
+
       final repo = ArtworkRepository(cacheDir: tempDir);
-      await repo.saveShownHistory(['old-1', 'old-2', 'recent-3']);
+      await repo.saveShownHistory([
+        'local-old_1',
+        'local-old_2',
+        'local-recent_3',
+      ]);
 
       final controller = ScreensaverController(
         repository: repo,
@@ -323,11 +340,11 @@ void main() {
       );
       await controller.initialize();
 
-      // Kapasite 3: en eski 'old-1' çıkarılmalı, 'old-2', 'recent-3' ve yeni gösterilen kalmalı
+      // Kapasite 3: en eski 'local-old_1' çıkarılmalı, 'local-old_2', 'local-recent_3' ve yeni gösterilen kalmalı
       expect(controller.shownArtworkIds.length, 3);
-      expect(controller.shownArtworkIds.contains('old-1'), isFalse);
-      expect(controller.shownArtworkIds.contains('old-2'), isTrue);
-      expect(controller.shownArtworkIds.contains('recent-3'), isTrue);
+      expect(controller.shownArtworkIds.contains('local-old_1'), isFalse);
+      expect(controller.shownArtworkIds.contains('local-old_2'), isTrue);
+      expect(controller.shownArtworkIds.contains('local-recent_3'), isTrue);
       expect(controller.shownArtworkIds.contains(controller.currentArtwork.id), isTrue);
     } finally {
       if (tempDir.existsSync()) {
@@ -355,4 +372,364 @@ void main() {
       }
     }
   });
+
+  test('ArtworkRepository.saveArtworkToCatalog preserves real metadata without creating a local- duplicate', () async {
+    final tempDir = Directory.systemTemp.createTempSync('screensaver_save_meta_');
+    try {
+      final paintingsDir = Directory('${tempDir.path}/paintings')
+        ..createSync(recursive: true);
+      final file = File('${paintingsDir.path}/claude_monet_water_lilies.png');
+      _writeTestLandscapePng(file);
+
+      final repo = ArtworkRepository(cacheDir: tempDir);
+      await repo.saveArtworkToCatalog(
+        Artwork(
+          id: 'claude_monet_water_lilies',
+          title: 'Water Lilies',
+          artist: 'Claude Monet',
+          year: '1906',
+          medium: 'Oil on canvas',
+          museum: 'Art Institute of Chicago',
+          localFilePath: file.path,
+        ),
+      );
+
+      final loaded = await repo.loadAllArtworks();
+      final matches = loaded.where((a) => a.localFilePath == file.path).toList();
+      expect(matches.length, 1);
+      expect(matches.first.id, 'claude_monet_water_lilies');
+      expect(matches.first.artist, 'Claude Monet');
+      expect(
+        loaded.any((a) => a.id == 'local-claude_monet_water_lilies'),
+        isFalse,
+      );
+
+      final catalogFile = File('${tempDir.path}/catalog.json');
+      final catalogEntries =
+          (jsonDecode(catalogFile.readAsStringSync()) as List<dynamic>)
+              .cast<Map<String, dynamic>>();
+      expect(
+        catalogEntries.where((e) => e['localFilePath'] == file.path).length,
+        1,
+      );
+      expect(
+        catalogEntries.any((e) => e['id'] == 'local-claude_monet_water_lilies'),
+        isFalse,
+      );
+    } finally {
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    }
+  });
+
+  test('ArtworkRepository.loadAllArtworks heals duplicate catalog entries by preferring real metadata over local- placeholder', () async {
+    final tempDir = Directory.systemTemp.createTempSync('screensaver_heal_');
+    try {
+      final paintingsDir = Directory('${tempDir.path}/paintings')
+        ..createSync(recursive: true);
+      final file =
+          File('${paintingsDir.path}/henry_lee_mcfee_fruits_and_flowers.png');
+      _writeTestLandscapePng(file);
+
+      final catalogFile = File('${tempDir.path}/catalog.json');
+      catalogFile.writeAsStringSync(
+        jsonEncode([
+          {
+            'id': 'local-henry_lee_mcfee_fruits_and_flowers',
+            'title': 'Henry Lee Mcfee Fruits And Flowers',
+            'artist': 'Archive Collection',
+            'year': '',
+            'medium': 'Oil on canvas',
+            'museum': 'Local Archive',
+            'localFilePath': file.path,
+          },
+          {
+            'id': 'henry_lee_mcfee_fruits_and_flowers',
+            'title': 'Fruits and Flowers',
+            'artist': 'Henry Lee McFee',
+            'year': '1927',
+            'medium': 'oil on canvas',
+            'museum': 'The Cleveland Museum of Art',
+            'localFilePath': file.path,
+            'remoteImageUrl':
+                'https://openaccess-cdn.clevelandart.org/1928.258/1928.258_print.jpg',
+          },
+        ]),
+      );
+
+      final repo = ArtworkRepository(cacheDir: tempDir);
+      final loaded = await repo.loadAllArtworks();
+      final matches = loaded.where((a) => a.localFilePath == file.path).toList();
+      expect(matches.length, 1);
+      expect(matches.first.id, 'henry_lee_mcfee_fruits_and_flowers');
+      expect(matches.first.artist, 'Henry Lee McFee');
+      expect(
+        loaded.any((a) => a.id == 'local-henry_lee_mcfee_fruits_and_flowers'),
+        isFalse,
+      );
+
+      final healedCatalog =
+          (jsonDecode(catalogFile.readAsStringSync()) as List<dynamic>)
+              .cast<Map<String, dynamic>>();
+      expect(
+        healedCatalog.where((e) => e['localFilePath'] == file.path).length,
+        1,
+      );
+      expect(
+        healedCatalog.firstWhere(
+          (e) => e['localFilePath'] == file.path,
+        )['id'],
+        'henry_lee_mcfee_fruits_and_flowers',
+      );
+    } finally {
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    }
+  });
+
+  test('ArtworkRepository.sanitizeMetadataText and sanitizeArtistName clean HTML, QS markers, and life dates', () {
+    expect(
+      ArtworkRepository.sanitizeMetadataText(
+        '<div class="fn"><div style="display:none">hidden</div><i>Winter &amp; Snow</i></div>title QS:P1476,en:"Winter"',
+      ),
+      'Winter & Snow',
+    );
+    expect(
+      ArtworkRepository.sanitizeMetadataText(
+        '1841&nbsp;<span class="mw-valign-text-top noprint"><a href="#">Edit this at Wikidata</a></span>date QS:P571,+1841-00',
+      ),
+      '1841',
+    );
+    expect(
+      ArtworkRepository.sanitizeMetadataText(
+        'Plato&#39;s Symposium &mdash; Study &quot;A&quot;',
+      ),
+      'Plato\'s Symposium — Study "A"',
+    );
+    expect(
+      ArtworkRepository.sanitizeArtistName(
+        '<bdi><a href="https://en.wikipedia.org">Conrad Martens</a> (1801 - 1878) &ndash; artist (British)</bdi>',
+      ),
+      'Conrad Martens',
+    );
+    expect(
+      ArtworkRepository.sanitizeArtistName(
+        'Vilhelms Purvītis (1872 - 1945) – Creator Details',
+      ),
+      'Vilhelms Purvītis',
+    );
+  });
+
+  test('ScreensaverController never triggers automatic online downloads during initialize or artwork cycling', () async {
+    final tempDir = Directory.systemTemp.createTempSync('screensaver_no_auto_');
+    ScreensaverController? controller;
+    try {
+      final repo = _TrackingArtworkRepository(cacheDir: tempDir);
+      controller = ScreensaverController(repository: repo);
+      await controller.initialize();
+
+      for (int i = 0; i < 5; i++) {
+        controller.nextArtwork();
+      }
+      await Future<void>.delayed(Duration.zero);
+
+      expect(repo.fetchCallCount, 0);
+      expect(controller.isFetchingOnline, isFalse);
+    } finally {
+      controller?.dispose();
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    }
+  });
+
+  test('ArtworkRepository.classicalMuseumCollections defines all 10 Samsung-style classical museums and builds valid SPARQL queries', () {
+    const collections = ArtworkRepository.classicalMuseumCollections;
+    expect(collections.length, 10);
+    expect(collections.map((c) => c.qid).toSet().length, 10);
+
+    final joinedNames = collections.map((c) => c.name).join(' | ');
+    for (final expected in const [
+      'Louvre',
+      'Prado',
+      'Kunsthistorisches Museum',
+      'Uffizi',
+      'Rijksmuseum',
+      'National Gallery',
+      "Musée d'Orsay",
+      'MUNCH Museum',
+      'Van Gogh Museum',
+      'Belvedere',
+    ]) {
+      expect(joinedNames, contains(expected));
+    }
+
+    final louvre = collections.firstWhere((c) => c.qid == 'Q3044768');
+    final louvreQuery = ArtworkRepository.buildWikidataMuseumQuery(louvre);
+    expect(louvreQuery, contains('wd:Q3044768'));
+    expect(louvreQuery, contains('1.45'));
+    expect(louvreQuery, contains('2.10'));
+    expect(louvreQuery, contains('YEAR(?death) <= 1954'));
+    expect(louvreQuery, isNot(contains('ORDER BY')));
+
+    final munch = collections.firstWhere((c) => c.qid == 'Q844926');
+    final munchQuery = ArtworkRepository.buildWikidataMuseumQuery(munch);
+    expect(munchQuery, contains('wd:Q41406'));
+    expect(munchQuery, contains('wd:Q844926'));
+  });
+
+  test('ArtworkRepository.normalizeWikimediaFilePathUrl upgrades to HTTPS and adds width parameter', () {
+    expect(
+      ArtworkRepository.normalizeWikimediaFilePathUrl(
+        'http://commons.wikimedia.org/wiki/Special:FilePath/Foo.jpg',
+      ),
+      'https://commons.wikimedia.org/wiki/Special:FilePath/Foo.jpg?width=2560',
+    );
+    expect(
+      ArtworkRepository.normalizeWikimediaFilePathUrl(
+        'https://commons.wikimedia.org/wiki/Special:FilePath/Foo.jpg?width=3840',
+      ),
+      'https://commons.wikimedia.org/wiki/Special:FilePath/Foo.jpg?width=3840',
+    );
+  });
+
+  test('ArtworkRepository.buildWikidataNudeQuery targets public-domain widescreen nude oil paintings', () {
+    final query = ArtworkRepository.buildWikidataNudeQuery();
+    expect(query, contains('wd:Q40446'));
+    expect(query, contains('wd:Q296955'));
+    expect(query, contains('1.45'));
+    expect(query, contains('2.10'));
+    expect(query, contains('YEAR(?death) <= 1954'));
+  });
+
+  test('ScreensaverController prunes orphan history IDs when cache files are manually deleted', () async {
+    final tempDir = Directory.systemTemp.createTempSync('screensaver_prune_');
+    ScreensaverController? controller;
+    try {
+      final paintingsDir = Directory('${tempDir.path}/paintings')
+        ..createSync(recursive: true);
+      final fileA = File('${paintingsDir.path}/keep_painting_a.png');
+      final fileB = File('${paintingsDir.path}/keep_painting_b.png');
+      final fileDeleted = File('${paintingsDir.path}/delete_me_painting.png');
+      _writeTestLandscapePng(fileA);
+      _writeTestLandscapePng(fileB);
+      _writeTestLandscapePng(fileDeleted);
+
+      final repo = ArtworkRepository(cacheDir: tempDir);
+      final initial = await repo.loadAllArtworks();
+      expect(initial.any((a) => a.id == 'local-delete_me_painting'), isTrue);
+
+      await repo.saveShownHistory([
+        'local-keep_painting_a',
+        'local-delete_me_painting',
+        'local-keep_painting_b',
+      ]);
+
+      // Kullanıcının dosyayı diskten elle silmesini simüle et
+      fileDeleted.deleteSync();
+
+      controller = ScreensaverController(repository: repo);
+      await controller.initialize();
+
+      expect(
+        controller.artworks.any((a) => a.id == 'local-delete_me_painting'),
+        isFalse,
+      );
+      expect(
+        controller.shownArtworkIds.contains('local-delete_me_painting'),
+        isFalse,
+      );
+      final persistedHistory = await repo.loadShownHistory();
+      expect(persistedHistory.contains('local-delete_me_painting'), isFalse);
+
+      final catalogFile = File('${tempDir.path}/catalog.json');
+      final catalogEntries =
+          (jsonDecode(catalogFile.readAsStringSync()) as List<dynamic>)
+              .cast<Map<String, dynamic>>();
+      expect(
+        catalogEntries.any((e) => e['id'] == 'local-delete_me_painting'),
+        isFalse,
+      );
+    } finally {
+      controller?.dispose();
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    }
+  });
+
+  test('ScreensaverController generates a fresh randomized order on every cycle without repeating the same sequence', () async {
+    final tempDir = Directory.systemTemp.createTempSync('screensaver_rand_');
+    ScreensaverController? controller;
+    try {
+      final paintingsDir = Directory('${tempDir.path}/paintings')
+        ..createSync(recursive: true);
+      for (int i = 1; i <= 6; i++) {
+        _writeTestLandscapePng(File('${paintingsDir.path}/painting_$i.png'));
+      }
+
+      final repo = ArtworkRepository(cacheDir: tempDir);
+      controller = ScreensaverController(repository: repo);
+      await controller.initialize();
+
+      final total = controller.artworks.length;
+      expect(total, 8);
+
+      final shown = <String>[controller.currentArtwork.id];
+      for (int i = 0; i < total * 3 - 1; i++) {
+        controller.nextArtwork();
+        shown.add(controller.currentArtwork.id);
+      }
+
+      // Peş peşe aynı eser asla tekrarlanmamalı
+      for (int i = 1; i < shown.length; i++) {
+        expect(shown[i], isNot(shown[i - 1]));
+      }
+
+      // İlk tur tüm 8 benzersiz eseri ziyaret etmeli
+      final cycle1 = shown.sublist(0, total);
+      final cycle2 = shown.sublist(total, total * 2);
+      final cycle3 = shown.sublist(total * 2, total * 3);
+      expect(cycle1.toSet().length, total);
+      expect(cycle2.sublist(0, total - 1).toSet().length, total - 1);
+      expect(cycle2.sublist(0, total - 1).contains(cycle1.last), isFalse);
+
+      // Ardışık turlar aynı sabit sırayı tekrarlamamalı
+      expect(cycle2, isNot(equals(cycle1)));
+      expect(cycle3, isNot(equals(cycle2)));
+    } finally {
+      controller?.dispose();
+      if (tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    }
+  });
+}
+
+class _TrackingArtworkRepository extends ArtworkRepository {
+  int fetchCallCount = 0;
+
+  _TrackingArtworkRepository({super.cacheDir});
+
+  @override
+  Future<Artwork?> fetchRandomOnlineArtwork({
+    List<String> excludeIds = const [],
+  }) async {
+    fetchCallCount++;
+    return null;
+  }
+}
+
+void _writeTestLandscapePng(File file) {
+  final bytes = <int>[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // PNG signature
+    0x00, 0x00, 0x00, 0x0D, // IHDR length
+    0x49, 0x48, 0x44, 0x52, // IHDR
+    0x00, 0x00, 0x06, 0x40, // width = 1600
+    0x00, 0x00, 0x03, 0x84, // height = 900
+    ...List.filled(55000, 0),
+  ];
+  file.writeAsBytesSync(bytes);
 }
