@@ -14,14 +14,18 @@ const SETTINGS_PATH = GLib.build_filenamev([
     "the_frame_screensaver",
     "settings.json",
 ]);
-const ICON_PATH = GLib.build_filenamev([
+const APPLET_DIR = GLib.build_filenamev([
     GLib.get_home_dir(),
     ".local",
     "share",
     "cinnamon",
     "applets",
     APPLET_UUID,
-    "icon.svg",
+]);
+const ACTIVE_ICON_PATH = GLib.build_filenamev([APPLET_DIR, "icon-symbolic.svg"]);
+const INACTIVE_ICON_PATH = GLib.build_filenamev([
+    APPLET_DIR,
+    "icon-inactive-symbolic.svg",
 ]);
 
 function runSystemctl(action) {
@@ -86,13 +90,7 @@ class TheFrameApplet extends Applet.IconApplet {
         this._serviceActive = false;
         this._serviceEnabled = false;
         this._timeoutMinutes = 3;
-
-        if (GLib.file_test(ICON_PATH, GLib.FileTest.EXISTS)) {
-            this.set_applet_icon_path(ICON_PATH);
-        } else {
-            this.set_applet_icon_symbolic_name("preferences-desktop-screensaver-symbolic");
-        }
-        this.set_applet_tooltip("The Frame ekran koruyucu");
+        this._lastRenderedActive = null;
 
         this.menuManager = new PopupMenu.PopupMenuManager(this);
         this.menu = new Applet.AppletPopupMenu(this, orientation, St.Side.TOP);
@@ -161,6 +159,27 @@ class TheFrameApplet extends Applet.IconApplet {
                 ? `✓ ${minutes} dakika`
                 : `${minutes} dakika`;
         }
+
+        this._updateIcon();
+    }
+
+    _updateIcon() {
+        const tooltip = this._serviceActive
+            ? `The Frame ekran koruyucu (Aktif • ${this._timeoutMinutes} dk)`
+            : "The Frame ekran koruyucu (Durduruldu)";
+        this.set_applet_tooltip(tooltip);
+
+        if (this._lastRenderedActive === this._serviceActive) {
+            return;
+        }
+
+        const iconPath = this._serviceActive ? ACTIVE_ICON_PATH : INACTIVE_ICON_PATH;
+        if (GLib.file_test(iconPath, GLib.FileTest.EXISTS)) {
+            this.set_applet_icon_symbolic_path(iconPath);
+        } else {
+            this.set_applet_icon_symbolic_name("preferences-desktop-screensaver-symbolic");
+        }
+        this._lastRenderedActive = this._serviceActive;
     }
 
     _toggleService() {

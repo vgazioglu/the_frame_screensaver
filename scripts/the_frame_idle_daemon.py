@@ -12,6 +12,7 @@ Smart Cinnamon Lock Integration:
 
 import ctypes
 import os
+from pathlib import Path
 import signal
 import subprocess
 import sys
@@ -21,7 +22,8 @@ from idle_timeout import get_idle_timeout_seconds
 
 # Configuration
 CHECK_INTERVAL_SECONDS = 5
-BINARY_PATH = os.path.expanduser("~/Projects/the_frame_screensaver/build/linux/x64/release/bundle/the_frame_screensaver")
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+BINARY_PATH = str(PROJECT_DIR / "build" / "linux" / "x64" / "release" / "bundle" / "the_frame_screensaver")
 
 # Load X11 and XScreenSaver libraries via ctypes
 try:
